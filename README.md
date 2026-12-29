@@ -2,6 +2,8 @@
 
 A floating Windows teleprompter that follows your voice. Speech recognition runs on your own PC.
 
+**[Download the installer](https://github.com/NemohhTv/cue-prompter-releases/releases/latest)**
+
 - `main.js`, `preload.js`, `ui/`: the Electron app
 - `engine/`: the voice engine (Python, faster-whisper). `tracker.py` works out where the reader is in the script
 - `engine/parts.py`: the one-time download of the speech model and CUDA libraries

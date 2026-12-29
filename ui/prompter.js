@@ -22,6 +22,7 @@ function layout() {
   if (!S) return;
   const stage = $('#stage').clientHeight; readY = stage * S.readPos / 100; lines = []; lineOf = [];
   els.forEach((e, i) => {
+    if (!S.titles && script.words[i].k === 'heading') { lineOf[i] = lines.length; return; }        // hidden: belongs to the next line
     const top = e.offsetTop, h = e.offsetHeight; let l = lines[lines.length - 1];
     if (!l || Math.abs(top - l.top) > h * .6) lines.push(l = { top, mid: top + h / 2, a: i, b: i });
     l.b = i; lineOf[i] = lines.length - 1;
@@ -32,7 +33,7 @@ function layout() {
 // Scroll height for a fractional word position: glides through a line instead of stepping line by line.
 function yAt(p) {
   if (!lines.length) return 0;
-  const i = Math.min(els.length - 1, Math.max(0, Math.floor(p))), n = lineOf[i], l = lines[n], next = lines[n + 1];
+  const i = Math.min(els.length - 1, Math.max(0, Math.floor(p))), n = Math.min(lineOf[i], lines.length - 1), l = lines[n], next = lines[n + 1];
   if (!S.smooth || !next) return l.mid;
   return l.mid + (next.mid - l.mid) * Math.min(1, Math.max(0, (p - l.a) / (l.b - l.a + 1)));
 }
@@ -40,7 +41,8 @@ function lead(now) {                                       // carry on at the me
   return st.playing && S.pacing === 'voice' ? Math.min(rate * Math.min((now - at) / 1000, .45), 1.6) : 0;
 }
 const goal = (now = performance.now()) => yAt(Math.min(els.length, base + lead(now)));
-function jump(w) { pos = base = w; rate = 0; at = performance.now(); }
+const past = w => { while (script.words[w]?.k === 'heading') w++; return w; };                     // titles are not read out
+function jump(w) { w = past(w); pos = base = w; rate = 0; at = performance.now(); }
 
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
@@ -48,7 +50,7 @@ function frame(now) {
     if (st.playing) {
       elapsed += dt;
       if (S.pacing === 'constant' && scrub === null) {
-        base = Math.min(els.length, base + S.wpm / 60 * dt);
+        base = Math.min(els.length, base + S.wpm / 60 * dt); if (script.words[Math.floor(base)]?.k === 'heading') base = past(Math.floor(base));
         if (Math.floor(base) !== pos) { pos = Math.floor(base); if (pos % 3 === 0) cue.send('seek', pos, true); }
         if (base >= els.length) cue.send('action', 'play');
       }
@@ -78,7 +80,7 @@ function style() {
   root.setProperty('--size', S.size + 'px'); root.setProperty('--line', S.line / 100); root.setProperty('--para', S.para / 100 + 'em'); root.setProperty('--align', S.align);
   root.setProperty('--mh', Math.max(S.marginH, 0) + 1 + '%'); root.setProperty('--mv', S.marginV / 2 + 'vh');
   $('#stage').classList.toggle('mirror', S.mirror); $('#mir').classList.toggle('on', S.mirror); $('#text').className = (S.dimRead ? 'dim ' : '') + (S.wordHighlight ? 'hl' : '');
-  $('#mark').hidden = !S.marker; $('#timer').hidden = !(S.overlays && S.timer); $('#prog').hidden = !(S.overlays && S.progress); $('#outline').hidden = !(S.overlays && S.outline) || !$('#outline').children.length;
+  $('#text').classList.toggle('notitles', !S.titles); $('#mark').hidden = !S.marker; $('#timer').hidden = !(S.overlays && S.timer); $('#prog').hidden = !(S.overlays && S.progress); $('#outline').hidden = !(S.overlays && S.outline) || !$('#outline').children.length;
   $('#prog').style.top = S.progressPos === 'top' ? 0 : 'auto'; $('#prog').style.bottom = S.progressPos === 'top' ? 'auto' : 0; layout();
 }
 function status() {
@@ -100,7 +102,7 @@ function status() {
 cue.on('state', s => { if (s.playing !== st.playing) { at = performance.now(); if (!s.playing) rate = 0; } st = s; status(); });
 cue.on('settings', s => { S = s; style(); status(); });
 cue.on('script', build);
-cue.on('pos', m => { if (scrub !== null) return; pos = base = m.word; rate = m.rate; at = performance.now(); if (m.jump && m.word === 0) elapsed = 0; });
+cue.on('pos', m => { if (scrub !== null) return; pos = base = m.word; rate = m.rate; at = performance.now(); if (m.reset) elapsed = 0; });
 
 // mouse: drag to move, click a word to jump there, wheel to scroll
 let down = null;

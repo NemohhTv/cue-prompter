@@ -8,7 +8,7 @@ app.setPath('userData', process.env.CUE_DATA ? path.join(DATA, '.browser') : pat
 app.setAppUserModelId('com.nemohhtv.cueprompter');
 const SCRIPTS = path.join(DATA, 'scripts'), SETTINGS = path.join(DATA, 'settings.json');
 const DEFAULTS = {
-  pacing: 'voice', wpm: 160, mic: '', strict: .5, readPos: 35, smooth: true, dimRead: true, wordHighlight: false, marker: true,
+  pacing: 'voice', wpm: 160, mic: '', strict: .5, readPos: 35, smooth: true, dimRead: true, wordHighlight: false, marker: true, titles: true,
   overlays: true, progress: true, progressPos: 'bottom', timer: true, outline: false,
   accent: '#6cc7ff', font: 'Segoe UI', size: 44, color: '#ffffff', bg: '#000000', opacity: 85, line: 135, para: 60, marginV: 0, marginH: 7, align: 'left', mirror: false,
   hide: true, bounds: null, sort: 'modified', order: 'desc', lastScript: null,
@@ -72,7 +72,7 @@ function bestMic(names) {
 }
 const docxWaiting = new Map();
 function fromEngine(m) {
-  if (m.ev === 'pos') { if (playing && S.pacing === 'voice') { pos = m.word; both('pos', m); } }
+  if (m.ev === 'pos') { if (playing && S.pacing === 'voice') { pos = m.word = past(m.word); both('pos', m); } }
   else if (m.ev === 'level') both('level', m.v);
   else if (m.ev === 'state') { status.state = m.state; pushState(); }
   else if (m.ev === 'model') { status.model = m; if (m.state === 'ready') restarts = 0; pushState(); }
@@ -93,13 +93,15 @@ function play(on = !playing) {
   if (S.pacing === 'voice') tell({ c: on ? 'start' : 'stop' }); else { tell({ c: 'stop' }); }
   pushState();
 }
+// Section titles are never read out, so the reading position never stops on one
+const past = w => { while (script.words[w]?.k === 'heading') w++; return w; };
 function seek(word, tellPrompter = true) {
-  pos = Math.max(0, Math.min(script.words.length, word | 0)); tell({ c: 'seek', word: pos });
-  if (tellPrompter) toPrompter('pos', { word: pos, rate: 0, jump: true });
+  const reset = word <= 0; pos = past(Math.max(0, Math.min(script.words.length, word | 0))); tell({ c: 'seek', word: pos });
+  if (tellPrompter) toPrompter('pos', { word: pos, rate: 0, jump: true, reset });
   toMain('pos', { word: pos, rate: 0, jump: true });
 }
 function para(dir) {
-  const starts = script.blocks.filter(b => b.words.length).map(b => b.words[0].i);
+  const starts = script.blocks.filter(b => b.words.length && b.type !== 'heading').map(b => b.words[0].i);
   if (dir > 0) seek(starts.find(s => s > pos) ?? pos);
   else seek([...starts].reverse().find(s => s < pos - 3) ?? 0);
 }
@@ -195,7 +197,7 @@ ipcMain.on('use-script', (e, s) => {                       // the editor sends t
     let k = 0; while (k < pos && script.words[k]?.t === s.words[k]?.t) k++;
     if (k < pos) pos = Math.max(k, Math.min(s.words.length, pos + s.words.length - script.words.length));
   } else { pos = 0; if (playing) play(false); }
-  script = s; if (S.lastScript !== s.id) { S.lastScript = s.id; saveSettings(); }
+  script = s; pos = past(pos); if (S.lastScript !== s.id) { S.lastScript = s.id; saveSettings(); }
   sendScript(); toPrompter('script', { ...script, pos }); toMain('pos', { word: pos, rate: 0, jump: true });
 });
 ipcMain.on('change', (e, p) => change(p));

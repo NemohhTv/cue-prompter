@@ -79,7 +79,7 @@ def docx_text(path):
     for p in ET.fromstring(zipfile.ZipFile(path).read('word/document.xml')).iter(W + 'p'):
         t = ''.join('\n' if n.tag == W + 'br' else ' ' if n.tag == W + 'tab' else (n.text or '') for n in p.iter() if n.tag in (W + 't', W + 'br', W + 'tab'))
         st = p.find(f'{W}pPr/{W}pStyle')
-        if t.strip(): blocks.append({'h': bool(st is not None and re.match(r'heading|title', st.get(W + 'val', ''), re.I)), 't': t.strip()})
+        if t.strip(): blocks.append({'h': bool(st is not None and re.match(r'heading|title', st.get(W + 'val', ''), re.I)), 't': t.strip(), 'b': all(r.find(f'{W}rPr/{W}b') is not None and r.find(f'{W}rPr/{W}b').get(W + 'val') not in ('0', 'false') for r in p.iter(W + 'r') if ''.join(r.itertext()).strip())})
     return blocks
 
 

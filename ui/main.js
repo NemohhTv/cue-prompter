@@ -24,6 +24,26 @@ function clean(html) {
   out.querySelectorAll('p,h2,li').forEach(b => { if (!b.textContent.trim()) b.remove(); });
   return out;
 }
+// Headlines often arrive as ordinary lines: bold, or In Title Case. Turn those into section titles, which nobody reads out.
+const SMALL = new Set('a an the and or but nor so of to in on at for from by with as is are was be it its it\'s vs into over your you my our their his her this that'.split(' '));
+function looksLikeTitle(text, bold) {
+  const t = text.trim(), w = t.split(/\s+/); if (!t || w.length > 14 || /[.,;…]["'”’)]*$/.test(t) || t[0] === '[') return false;
+  if (bold) return true;
+  const big = w.filter(x => /[\p{L}\d]/u.test(x)), main = big.filter(x => !SMALL.has(x.toLowerCase())), caps = main.filter(x => /^[^\p{L}\d]*[\p{Lu}\d]/u.test(x));
+  return big.length > 0 && /^[^\p{L}\d]*[\p{Lu}\d]/u.test(big[0]) && main.length > 0 && caps.length / main.length >= .8 && !(w.length === 1 && /[!?]$/.test(t));
+}
+function markTitles(box) {
+  const isBold = nodes => nodes.some(n => n.textContent.trim()) && nodes.every(n => !n.textContent.trim() || n.nodeName === 'B'), ps = [...box.querySelectorAll('p')];
+  const mostlyBold = ps.filter(p => isBold([...p.childNodes])).length > ps.length / 2;                       // a script that is all bold says nothing
+  const title = nodes => { const h = document.createElement('h2'); h.textContent = nodes.map(n => n.textContent).join('').replace(/\s+/g, ' ').trim(); return h; };
+  for (const p of ps) {
+    const kids = [...p.childNodes], br = kids.findIndex(n => n.nodeName === 'BR'), first = br < 0 ? kids : kids.slice(0, br), rest = br < 0 ? [] : kids.slice(br + 1);
+    const text = first.map(n => n.textContent).join(''), more = rest.some(n => n.textContent.trim());
+    if (!(more || p.nextElementSibling) || !looksLikeTitle(text, !mostlyBold && isBold(first))) continue;
+    p.before(title(first)); if (more) { first.forEach(n => n.remove()); kids[br].remove(); } else p.remove();
+  }
+  return box;
+}
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function fromText(t) {                                      // plain text or simple Markdown
   return t.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^[-=_*]{3,}$/.test(l)).map(l => {
@@ -83,7 +103,7 @@ function show(s) {
   cur = s; $('#title').value = s.title; $('#fold').value = s.folder || ''; ed.replaceChildren(clean(s.html || '')); if (!ed.firstChild) ed.append(el('p', {}, el('br')));
   $('#fav').textContent = s.fav ? '★' : '☆'; $('#fav').classList.toggle('on', !!s.fav); $('#scroll').scrollTop = 0; dirty = false; use(); count(); drawList();
 }
-async function create(title = '', html = '') { save(); const now = Date.now(); show({ id: await cue.call('new-id'), title, html, folder: '', fav: false, created: now, modified: now }); dirty = true; save(); use(); }
+async function create(title = '', html = '', imported) { save(); if (imported) { const box = el('div'); box.append(clean(html)); html = markTitles(box).innerHTML; } const now = Date.now(); show({ id: await cue.call('new-id'), title, html, folder: '', fav: false, created: now, modified: now }); dirty = true; save(); use(); }
 
 // ---------- settings panels
 const set = p => { Object.assign(S, p); if (p.accent) accent(p.accent); cue.send('change', p); };
@@ -121,7 +141,7 @@ function draw() {
         (() => { const d = slider('strict', 'Matching', 0, 1, '', .05, 'Strict ignores more of what isn’t in the script. Lenient copes better with loose wording.'); d.querySelector('output').hidden = true; d.insertBefore(el('div', { className: 'ends' }, el('span', { textContent: 'Lenient' }), el('span', { textContent: 'Strict' })), d.lastChild); return d; })(),
       ] : [slider('wpm', 'Speed', 60, 300, ' wpm', 5)]),
       slider('readPos', 'Reading position', 10, 80, '%', 1, 'How far down the window your current line sits. Higher up keeps your eyes nearer the camera.'), toggle('smooth', 'Smooth scrolling'),
-      head('Highlights', ['dimRead', 'wordHighlight', 'marker']), toggle('dimRead', 'Fade words already read'), toggle('wordHighlight', 'Highlight the next word'), toggle('marker', 'Reading line arrow'),
+      head('Highlights', ['dimRead', 'wordHighlight', 'marker', 'titles']), toggle('dimRead', 'Fade words already read'), toggle('wordHighlight', 'Highlight the next word'), toggle('marker', 'Reading line arrow'), toggle('titles', 'Show section titles', 'Cue never waits for you to say them, shown or not.'),
       head('Overlays', ['overlays', 'progress', 'progressPos', 'timer', 'outline']), toggle('overlays', 'Show overlays'), toggle('progress', 'Progress bar'), f('Progress position', select('progressPos', [['top', 'Top'], ['bottom', 'Bottom']])), toggle('timer', 'Timer'), toggle('outline', 'Outline', 'Lists your section titles.'),
       head('Window'), toggle('hide', 'Hide from recordings', 'Screen recorders and screenshots won’t see the prompter.'),
       ...(voice ? [head('Voice engine'), el('small', { className: 'note', textContent: m.state === 'ready' ? `English, ${m.label}. Runs on this PC.` : m.state === 'error' ? m.message : m.state === 'unloaded' ? 'Unloaded.' : m.state === 'needs' ? 'Not downloaded yet. Use the button at the top.' : m.state === 'downloading' ? 'Downloading…' : 'Loading…' }), f('', m.state === 'ready' ? el('button', { className: 'btn', textContent: 'Unload', title: 'Frees graphics memory', onclick: () => cue.send('engine', { c: 'unload' }) }) : el('button', { className: 'btn', textContent: 'Load', disabled: ['loading', 'needs', 'downloading'].includes(m.state), onclick: () => cue.send('engine', { c: 'load' }) }))] : []),
@@ -156,13 +176,20 @@ cue.on('flush', save);
 // ---------- wiring
 ed.oninput = changed; $('#title').oninput = $('#fold').oninput = changed;
 ed.onpaste = e => { e.preventDefault(); const h = e.clipboardData.getData('text/html'), t = e.clipboardData.getData('text/plain'); const box = el('div'); 
-  if (h) box.append(clean(h)); else box.append(clean(fromText(t)));
-  const one = box.children.length === 1 && box.firstChild.tagName === 'P'; document.execCommand('insertHTML', false, one ? box.firstChild.innerHTML : box.innerHTML); };
+  box.append(clean(h || fromText(t))); markTitles(box);
+  const one = box.children.length === 1 && box.firstChild.tagName === 'P'; 
+  if (!one) {                                               // start on a plain empty line, or the pasted text inherits the heading it lands in
+    if (!getSelection().isCollapsed) document.execCommand('delete');
+    const at = getSelection().anchorNode, block = (at?.nodeType === 1 ? at : at?.parentElement)?.closest('h2,li,p');
+    if (block && ed.contains(block) && block.textContent.trim()) document.execCommand('insertParagraph');
+    if (block?.nodeName === 'LI') document.execCommand('outdent'); document.execCommand('formatBlock', false, 'P');
+  }
+  document.execCommand('insertHTML', false, one ? box.firstChild.innerHTML : box.innerHTML); };
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $$('#tools button').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => { ed.focus(); b.dataset.b ? document.execCommand('formatBlock', false, b.dataset.b) : document.execCommand(b.dataset.c); }; });
 $$('[data-a]').forEach(b => b.onclick = () => { if (dirty) { save(); use(); } cue.send('action', b.dataset.a); });
 $('#new').onclick = async () => { await create(); $('#title').focus(); };
-$('#imp').onclick = async () => { for (const x of await cue.call('import')) { if (x.error) { alert(`Couldn’t import ${x.title}: ${x.error}`); continue; } await create(x.title, x.blocks ? x.blocks.map(b => { const t = esc(b.t).replace(/\n/g, '<br>'); return b.h ? `<h2>${t}</h2>` : `<p>${t}</p>`; }).join('') : fromText(x.text)); } };
+$('#imp').onclick = async () => { for (const x of await cue.call('import')) { if (x.error) { alert(`Couldn’t import ${x.title}: ${x.error}`); continue; } await create(x.title, x.blocks ? x.blocks.map(b => { const t = esc(b.t).replace(/\n/g, '<br>'); return b.h ? `<h2>${t}</h2>` : `<p>${b.b ? `<b>${t}</b>` : t}</p>`; }).join('') : fromText(x.text), true); } };
 $('#del').onclick = async () => { save(); if (await cue.call('script-delete', cur.id, cur.title || 'Untitled script')) { list = list.filter(s => s.id !== cur.id); cur = null; list.length ? openScript([...list].sort((a, b) => b.modified - a.modified)[0].id) : create(); } };
 $('#fav').onclick = () => { cur.fav = !cur.fav; $('#fav').textContent = cur.fav ? '★' : '☆'; $('#fav').classList.toggle('on', cur.fav); dirty = true; save(); };
 $('#get').onclick = () => cue.send('engine', { c: 'fetch' }); $('#upd').onclick = () => cue.send('update');

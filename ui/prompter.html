@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue Prompter</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--cue:#6cc7ff;--on:#04141f}
+html,body{height:100%;overflow:hidden;background:transparent;user-select:none;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif}
+#win{position:absolute;inset:0;border-radius:12px;overflow:hidden;color:var(--fg)}
+#bg{position:absolute;inset:0;background:var(--bg);opacity:var(--op)}
+#stage{position:absolute;inset:var(--mv) 0;overflow:hidden;cursor:grab}
+#stage.mirror{transform:scaleX(-1)}
+#text{position:absolute;left:var(--mh);right:var(--mh);top:0;will-change:transform;font-family:var(--font);font-size:var(--size);line-height:var(--line);text-align:var(--align);text-shadow:0 1px 3px rgb(0 0 0/.55)}
+.b{margin-bottom:var(--para);overflow-wrap:anywhere}
+.heading{font-weight:750;opacity:.62;font-size:.82em}
+.li::before{content:"•";margin-right:.4em}
+.w{transition:opacity .25s}.cue{opacity:.55;font-style:italic}
+.dim .w.read{opacity:.34}
+.hl .w.now{background:color-mix(in srgb,var(--cue) 30%,transparent);box-shadow:0 0 0 .1em color-mix(in srgb,var(--cue) 30%,transparent);border-radius:.12em}
+#mark{position:absolute;left:8px;width:0;height:0;border:9px solid transparent;border-left:13px solid var(--cue);border-right:0;transform:translateY(-50%);pointer-events:none}
+#dot{position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:#fff;background:rgb(20 20 22/.78);padding:4px 10px 4px 8px;border-radius:99px;pointer-events:none}
+#dot i{width:8px;height:8px;border-radius:50%;background:#8b8983}
+#dot.following i{background:#4cd07d}#dot.offscript i,#dot.loading i{background:#ffb224}#dot.bad i{background:#ff5d52}
+#dot.quiet span{display:none}#dot.quiet{padding:6px}
+#timer{position:absolute;right:12px;top:12px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:#fff;background:rgb(20 20 22/.78);padding:4px 10px;border-radius:99px;pointer-events:none}
+#prog{position:absolute;left:0;right:0;height:4px;background:rgb(255 255 255/.14);pointer-events:none}#prog i{display:block;height:100%;width:0;background:var(--cue)}
+#outline{position:absolute;right:12px;top:46px;max-width:30%;font-size:12px;line-height:1.5;color:#fff;background:rgb(20 20 22/.78);border-radius:10px;padding:7px 11px;pointer-events:none}
+#outline div{opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#outline .on{opacity:1;font-weight:700}
+#bar{position:absolute;left:50%;bottom:14px;transform:translate(-50%,8px);display:flex;gap:2px;padding:5px;border-radius:12px;background:rgb(28 29 32/.96);box-shadow:0 4px 18px rgb(0 0 0/.5);opacity:0;pointer-events:none;transition:opacity .15s,transform .15s}
+body.over:not(.locked) #bar{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#bar button{all:unset;box-sizing:border-box;min-width:34px;height:32px;padding:0 8px;display:grid;place-items:center;color:#e9e7e1;border-radius:8px;font-size:13px;font-weight:600;cursor:default}
+#bar button:hover{background:rgb(255 255 255/.12)}#bar button.on{color:var(--cue-text)}#bar svg{width:17px;height:17px;fill:currentColor}
+#bar .play{background:var(--cue);color:var(--on);min-width:46px}#bar .play:hover{background:color-mix(in srgb,var(--cue),#fff 22%)}
+#bar span{width:1px;margin:5px 4px;background:rgb(255 255 255/.14)}
+.g{position:absolute;z-index:5}.n,.s{left:12px;right:12px;height:7px;cursor:ns-resize}.n{top:0}.s{bottom:0}.e,.w0{top:12px;bottom:12px;width:7px;cursor:ew-resize}.e{right:0}.w0{left:0}
+.ne,.sw,.nw,.se{width:15px;height:15px}.ne{right:0;top:0;cursor:nesw-resize}.sw{left:0;bottom:0;cursor:nesw-resize}.nw{left:0;top:0;cursor:nwse-resize}.se{right:0;bottom:0;cursor:nwse-resize}
+[hidden]{display:none!important}
+body.over #frame{border-color:rgb(255 255 255/.28)}#frame{position:absolute;inset:0;border:1px solid transparent;border-radius:12px;pointer-events:none}
+</style></head><body><div id="win"><div id="bg"></div><div id="stage"><div id="text"></div></div><div id="mark"></div>
+<div id="dot"><i></i><span></span></div><div id="timer">0:00</div><div id="outline"></div><div id="prog"><i></i></div>
+<div id="bar">
+<button data-a="start" title="Back to the start"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
+<button data-a="prev" title="Previous paragraph"><svg viewBox="0 0 24 24"><path d="M12 6l8 8-2 2-6-6-6 6-2-2z"/></svg></button>
+<button data-a="play" class="play" title="Start or pause"><svg viewBox="0 0 24 24"><path id="pp" d="M7 4l13 8-13 8z"/></svg></button>
+<button data-a="next" title="Next paragraph"><svg viewBox="0 0 24 24"><path d="M12 18l8-8-2-2-6 6-6-6-2 2z"/></svg></button><span></span>
+<button data-a="smaller" title="Smaller text">A−</button><button data-a="bigger" title="Larger text">A+</button>
+<button id="mir" title="Mirror for teleprompter glass"><svg viewBox="0 0 24 24"><path d="M11 3h2v18h-2zM9 6v12H2zM15 6l7 12h-7z"/></svg></button><span></span>
+<button data-a="lock" title="Lock: clicks go through to what is behind"><svg viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0110 0v2h2v11H5V10zm2 0h6V8a3 3 0 00-6 0z"/></svg></button>
+<button data-a="toggle" title="Close"><svg viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4L12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"/></svg></button></div>
+<div id="frame"></div>
+<div class="g n" data-g="n"></div><div class="g s" data-g="s"></div><div class="g e" data-g="e"></div><div class="g w0" data-g="w"></div><div class="g ne" data-g="ne"></div><div class="g sw" data-g="sw"></div><div class="g nw" data-g="nw"></div><div class="g se" data-g="se"></div>
+</div><script src="accent.js"></script><script src="prompter.js"></script></body></html>

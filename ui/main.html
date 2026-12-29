@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cue</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="main.css"></head><body>
+<header><b>Cue</b><div id="live"><i></i><span></span></div><button id="get" class="btn main" hidden></button><button id="upd" class="btn" hidden></button></header>
+<aside id="lib">
+  <div class="row"><button id="new" class="btn grow">New script</button><button id="imp" class="btn" title="Import .txt, .md or .docx">Import</button></div>
+  <div class="row"><input id="q" type="search" placeholder="Search scripts" aria-label="Search scripts"><button id="sort" class="btn" aria-haspopup="true" title="Sort">Sort</button></div>
+  <div id="menu" hidden></div>
+  <div class="seg" id="tab"><button data-v="all" class="on">All</button><button data-v="fav">Favorites</button></div>
+  <div id="list"></div><button id="folder" class="link">Open scripts folder</button>
+</aside>
+<main>
+  <div id="top"><input id="title" placeholder="Untitled script" aria-label="Script title" spellcheck="false"><input id="fold" placeholder="Folder" aria-label="Folder" list="folders" spellcheck="false"><datalist id="folders"></datalist><button id="fav" class="icon" title="Favorite">☆</button><button id="del" class="btn">Delete</button></div>
+  <div id="tools"><button data-b="H2" title="Section title. The prompter does not wait for you to say it">Section title</button><button data-b="P">Text</button><span></span><button data-c="bold" title="Bold (Ctrl+B)"><b>B</b></button><button data-c="italic" title="Italic (Ctrl+I)"><i>I</i></button><button data-c="underline" title="Underline (Ctrl+U)"><u>U</u></button><button data-c="insertUnorderedList">List</button><span></span><button data-c="undo">Undo</button><button data-c="redo">Redo</button></div>
+  <div id="scroll"><div id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Script" data-empty="Paste or type your script. Put notes to yourself in [brackets] and the prompter won’t wait for you to say them."></div></div>
+  <footer><span id="count"></span><span id="heard"></span></footer>
+  <div id="deck"><button data-a="start" class="btn">Back to start</button><button data-a="prev" class="btn">Previous ¶</button><button id="go" class="btn main" data-a="play">Start</button><button data-a="next" class="btn">Next ¶</button><button id="open" data-a="toggle" class="btn">Show prompter</button></div>
+</main>
+<aside id="set"><div class="seg" id="tabs"><button data-v="controls" class="on">Controls</button><button data-v="appearance">Appearance</button><button data-v="keys">Shortcuts</button></div><div id="panel"></div></aside>
+<script src="accent.js"></script><script src="main.js"></script></body></html>

@@ -1,0 +1,61 @@
+{
+  "name": "cue-prompter",
+  "productName": "Cue Prompter",
+  "version": "1.0.0",
+  "description": "Floating teleprompter that follows your voice",
+  "author": "NemohhTv",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "engine": "python -m PyInstaller --noconfirm --clean --distpath build/engine --workpath build/work engine/cue-engine.spec",
+    "dist": "npm run engine && electron-builder --win --publish never",
+    "release": "npm run engine && electron-builder --win --publish always"
+  },
+  "build": {
+    "appId": "com.nemohhtv.cueprompter",
+    "files": [
+      "main.js",
+      "preload.js",
+      "icon.ico",
+      "ui/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/engine/cue-engine",
+        "to": "engine"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Cue-Prompter-Setup-${version}.${ext}",
+      "createDesktopShortcut": "always",
+      "shortcutName": "Cue Prompter",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "NemohhTv",
+      "repo": "cue-prompter-releases",
+      "releaseType": "release"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "semver": "^7.8.6"
+  }
+}

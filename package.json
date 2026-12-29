@@ -4,6 +4,7 @@
   "version": "1.0.1",
   "description": "Floating teleprompter that follows your voice",
   "author": "NemohhTv",
+  "license": "MIT",
   "main": "main.js",
   "private": true,
   "scripts": {

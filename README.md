@@ -20,3 +20,7 @@ Tracking test: `cd engine && python test_tracking.py <16k mono wav> <word times 
 2. Set `GH_TOKEN` (`gh auth token`), then run `npm run release`. Build from a short folder path: the installer tool fails on very long ones.
 
 Installers go to the public repo [cue-prompter-releases](https://github.com/NemohhTv/cue-prompter-releases), which the app checks for updates.
+
+## License
+
+[MIT](LICENSE)

@@ -18,6 +18,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "link.js",
       "icon.ico",
       "ui/**"
     ],

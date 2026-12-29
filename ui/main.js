@@ -47,6 +47,8 @@ function markTitles(box) {
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function fromText(t) {                                      // plain text or simple Markdown
   return t.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^[-=_*]{3,}$/.test(l)).map(l => {
+    const beat = l.match(/^\[\d+:\d\d(?:\s*[-–]\s*\d+:\d\d)?\]\s*(.*)$/);           // [0:00] HOOK is a label; a full sentence after the time is read out
+    if (beat) { const b = beat[1].replace(/\*\*/g, '').trim(), label = b && b.split(/\s+/).length <= 6 && (b === b.toUpperCase() || !/[.!?…]$/.test(b)); return label || !b ? `<h2>${esc(l.replace(/\*\*/g, ''))}</h2>` : `<p>${esc(l)}</p>`; }
     const h = l.match(/^#{1,6}\s+(.*)/), li = l.match(/^[-*•]\s+(.*)/), x = esc((h || li || [0, l])[1]).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     return h ? `<h2>${x.replace(/<\/?b>/g, '')}</h2>` : li ? `<ul><li>${x}</li></ul>` : `<p>${x}</p>`;
   }).join('');
@@ -74,12 +76,50 @@ function extract() {
 // ---------- library
 const when = t => { const m = (Date.now() - t) / 6e4; return m < 1 ? 'just now' : m < 60 ? `${m | 0} min ago` : m < 1440 ? `${m / 60 | 0} h ago` : new Date(t).toLocaleDateString(); };
 function drawList() {
+  if (tab === 'link') return drawRemote();
   const q = $('#q').value.trim().toLowerCase(), k = S.sort;
   let l = list.filter(s => (tab === 'all' || s.fav) && (!q || (s.title + ' ' + (s.folder || '') + ' ' + s.preview).toLowerCase().includes(q)));
   l.sort((a, b) => k === 'name' ? a.title.localeCompare(b.title, undefined, { numeric: true }) : k === 'folder' ? (a.folder || '\uffff').localeCompare(b.folder || '\uffff') || b.modified - a.modified : a[k] - b[k]); if (S.order === 'desc' && (k === 'modified' || k === 'created')) l.reverse(); else if (S.order === 'desc') l.reverse();
-  $('#list').replaceChildren(...l.map(s => { const b = el('button', { className: s.id === cur?.id ? 'on' : '', onclick: () => openScript(s.id) }, el('b', { textContent: (s.fav ? '★ ' : '') + (s.title || 'Untitled script') }), el('small', { textContent: (s.folder ? s.folder + ' · ' : '') + when(k === 'created' ? s.created : s.modified) })); return b; }));
+  $('#list').replaceChildren(...l.map(s => { const b = el('button', { className: s.id === cur?.id ? 'on' : '', onclick: () => openScript(s.id) }, el('b', { textContent: (s.fav ? '★ ' : '') + (s.title || 'Untitled script') }), el('small', { className: s.unread ? 'new' : '', textContent: (s.unread ? 'New · ' : '') + (s.folder ? s.folder + ' · ' : '') + when(k === 'created' ? s.created : s.modified) })); return b; }));
   if (!l.length) $('#list').append(el('p', { textContent: q ? 'No scripts match.' : tab === 'fav' ? 'Star a script to keep it here.' : 'No scripts yet.' }));
   $('#folders').replaceChildren(...[...new Set(list.map(s => s.folder).filter(Boolean))].map(f => el('option', { value: f })));
+}
+// ---------- scripts from a connected service: they are added to the library and never replace what is open
+const lk = () => st.link || {};
+const imported = text => { const box = el('div'); box.append(clean(fromText(text))); return markTitles(box).innerHTML; };
+const keep = (x, id, extra) => { const now = Date.now(), s = { id, title: x.title, html: imported(x.text), folder: '', fav: false, created: now, modified: now, src: { topic: x.topic, format: x.format, at: x.at, host: lk().host }, ...extra }; cue.save(s); const row = { ...s, preview: x.text.slice(0, 4000) }; delete row.html; list.push(row); return s; };
+cue.on('link-items', m => {
+  const saved = [], fresh = []; for (const x of m.items) { const id = 'in-' + x.id; try { if (!list.some(s => s.id === id)) { keep(x, id, { unread: true }); fresh.push({ id, title: x.title }); } saved.push(x.id); } catch { } }
+  cue.send('link-saved', m.id, saved); if (!fresh.length) return; drawList();
+  const n = $('#notice'), [open, no] = n.querySelectorAll('button'), last = fresh.at(-1); n.hidden = false;
+  n.firstElementChild.textContent = fresh.length > 1 ? `${fresh.length} new scripts from ${m.service}` : `New from ${m.service}: ${last.title || 'Untitled script'}`;
+  open.onclick = () => { n.hidden = true; openScript(last.id); }; no.onclick = () => { n.hidden = true; };
+});
+let remote = null, remoteErr = '';
+async function loadRemote() { remote = null; remoteErr = ''; drawList(); const r = await cue.call('link', 'list'); remote = r.ok || []; remoteErr = r.error || ''; if (tab === 'link') drawList(); }
+function drawRemote() {
+  const q = $('#q').value.trim().toLowerCase(), l = (remote || []).filter(s => !q || (s.title + ' ' + s.channel).toLowerCase().includes(q));
+  $('#list').replaceChildren(...l.map(s => el('button', { onclick: e => openRemote(s, e.currentTarget) }, el('b', { textContent: s.title || 'Untitled script' }), el('small', { textContent: [s.channel, s.format === 'short' ? 'Short' : 'Long', s.status].filter(Boolean).join(' · ') }))));
+  if (!l.length) $('#list').append(el('p', { textContent: remoteErr || (!remote ? 'Loading…' : q ? 'No scripts match.' : `No scripts saved in ${lk().service} yet.`) }));
+}
+async function openRemote(s, b) {
+  b.disabled = true; const r = await cue.call('link', 'read', s.topic, s.format); b.disabled = false; if (r.error) { remoteErr = r.error; remote = []; return drawList(); }
+  const x = r.ok, have = list.find(y => y.src && y.src.topic === s.topic && y.src.format === s.format && y.src.remote && y.src.at === x.at);   // same version already here
+  if (have) return openScript(have.id);
+  save(); const k = keep(x, await cue.call('new-id')); k.src.remote = true; cue.save(k); list.find(y => y.id === k.id).src = k.src; show(k);
+}
+function setTab(v) { tab = v; $$('#tab button').forEach(x => x.classList.toggle('on', x.dataset.v === v)); v === 'link' ? loadRemote() : drawList(); }
+function drawLink() {
+  const l = lk(), t = $('#linktab'); t.hidden = !l.on; t.textContent = l.service || ''; if (!l.on && tab === 'link') setTab('all');
+  $('#rec').hidden = !(l.on && cur?.src?.topic && cur.src.host === l.host); $('#rec').textContent = cur?.src?.done ? 'Recorded' : 'Mark recorded'; $('#rec').disabled = !!cur?.src?.done; $('#rec').title = `Marks the topic as recorded in ${l.service || ''}`;
+}
+let linkMsg = '', linkText = '', linkName = '';
+function linkPanel() {
+  const l = lk(), msg = el('small', { className: 'note bad', textContent: linkMsg || l.error || '' });
+  if (l.on) return [head('Connected'), el('small', { className: 'note', textContent: `${l.service} knows this PC as “${l.name}”. Ask your assistant to “send the script to ${l.name}” and it lands in your library.` }), msg, f(l.host, el('button', { className: 'btn', textContent: 'Disconnect', onclick: async e => { e.target.disabled = true; linkMsg = ''; await cue.call('link', 'disconnect'); draw(); } }))];
+  const name = el('input', { value: linkName, placeholder: 'Like “Wes Cue”', maxLength: 30, ariaLabel: 'Name for this Cue', oninput: e => { linkName = e.target.value; } }), url = el('input', { value: linkText, placeholder: 'Paste the link', ariaLabel: 'Connection link', spellcheck: false, oninput: e => { linkText = e.target.value; } });
+  const b = el('button', { className: 'btn main wide', textContent: 'Connect', onclick: async () => { b.disabled = true; b.textContent = 'Connecting…'; const r = await cue.call('link', 'connect', linkText, linkName); linkMsg = r.error || ''; if (!r.error) linkText = ''; draw(); } });
+  return [head('Receive scripts'), el('small', { className: 'note', textContent: 'Optional. Connect a service that supports Cue, and it can send scripts straight to this PC.' }), el('ol', {}, el('li', { textContent: 'In that service, choose Connect a Cue and copy the link.' }), el('li', { textContent: 'Paste it here and give this PC a name.' })), f('Link', url, '', true), f('Name', name, '', true), b, msg];
 }
 function drawMenu() {
   const abc = S.sort === 'name' || S.sort === 'folder', item = (k, v, t) => el('button', { textContent: t, className: S[k] === v ? 'on' : '', onclick: () => { S[k] = v; if (k === 'sort') S.order = v === 'name' || v === 'folder' ? 'asc' : 'desc'; cue.send('change', { sort: S.sort, order: S.order }); $('#menu').hidden = true; drawList(); } });
@@ -98,10 +138,10 @@ function count() {
   const x = extract().words.filter(w => !w.k).length, m = x / 160; ed.classList.toggle('empty', !ed.innerText.trim());
   $('#count').textContent = `${x.toLocaleString()} words to say · about ${m < 1 ? Math.round(m * 60) + ' sec' : Math.round(m) + ' min'}` + (st.open && words ? ` · ${Math.round(pos / words * 100)}% read` : '');
 }
-async function openScript(id) { save(); show(await cue.call('script-read', id)); }
+async function openScript(id) { save(); const s = await cue.call('script-read', id); if (s.unread) { delete s.unread; cue.save(s); delete list.find(x => x.id === id)?.unread; } show(s); }
 function show(s) {
   cur = s; $('#title').value = s.title; $('#fold').value = s.folder || ''; ed.replaceChildren(clean(s.html || '')); if (!ed.firstChild) ed.append(el('p', {}, el('br')));
-  $('#fav').textContent = s.fav ? '★' : '☆'; $('#fav').classList.toggle('on', !!s.fav); $('#scroll').scrollTop = 0; dirty = false; use(); count(); drawList();
+  $('#fav').textContent = s.fav ? '★' : '☆'; $('#fav').classList.toggle('on', !!s.fav); $('#scroll').scrollTop = 0; dirty = false; use(); count(); drawList(); drawLink();
 }
 async function create(title = '', html = '', imported) { save(); if (imported) { const box = el('div'); box.append(clean(html)); html = markTitles(box).innerHTML; } const now = Date.now(); show({ id: await cue.call('new-id'), title, html, folder: '', fav: false, created: now, modified: now }); dirty = true; save(); use(); }
 
@@ -151,7 +191,8 @@ function draw() {
     c = [head('Theme', ['accent']), color('accent', 'Accent color'), head('Text', ['font', 'size', 'color', 'align']), f('Font', select('font', ['Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Calibri', 'Georgia', 'Bahnschrift'].map(x => [x, x]))), slider('size', 'Size', 14, 160, ' px'), color('color', 'Color'), f('Align', select('align', [['left', 'Left'], ['center', 'Center']])),
       head('Background', ['bg', 'opacity']), color('bg', 'Color'), slider('opacity', 'Opacity', 0, 100), head('Spacing', ['line', 'para']), slider('line', 'Lines', 90, 220), slider('para', 'Paragraphs', 0, 200),
       head('Margins', ['marginV', 'marginH']), slider('marginV', 'Vertical', 0, 40), slider('marginH', 'Horizontal', 0, 35), head('Glass'), toggle('mirror', 'Mirror text', 'For a teleprompter with a glass reflector.')];
-  } else c = [el('small', { className: 'note', textContent: 'These work while you’re in another app or a game, and from a Stream Deck Hotkey button. Click one, then press the new keys. Backspace clears it.' }), ...Object.keys(KEYS).map(keyButton), f('', el('button', { className: 'btn', textContent: 'Reset all', onclick: () => { set({ keys: { ...D.keys } }); draw(); } }))];
+  } else if (panel === 'link') c = linkPanel();
+  else c = [el('small', { className: 'note', textContent: 'These work while you’re in another app or a game, and from a Stream Deck Hotkey button. Click one, then press the new keys. Backspace clears it.' }), ...Object.keys(KEYS).map(keyButton), f('', el('button', { className: 'btn', textContent: 'Reset all', onclick: () => { set({ keys: { ...D.keys } }); draw(); } }))];
   p.replaceChildren(...c); p.scrollTop = at; micNote(); updNote();
 }
 let testing = false; function micTest() { testing = !testing; cue.send('engine', { c: 'monitor', on: testing }); draw(); }
@@ -167,7 +208,7 @@ function status() {
   else if (st.playing) { t = S.pacing === 'constant' ? 'Scrolling' : { following: 'Following you', offscript: 'Off script, holding your place', waiting: 'Listening' }[st.state] || 'Listening'; if (st.state === 'offscript' && S.pacing === 'voice') c = 'wait'; }
   l.className = c; l.lastElementChild.textContent = t; $('#go').textContent = st.playing ? 'Pause' : 'Start'; $('#open').textContent = st.open ? 'Close prompter' : 'Show prompter'; if (!st.playing) $('#heard').textContent = '';
 }
-cue.on('state', s => { const k = x => JSON.stringify([x.mics, x.model?.state, x.keyErrors, x.mic]), re = k(s) !== k(st); st = s; status(); if (re && !document.querySelector('.key.rec')) draw(); else { micNote(); updNote(); } count(); });
+cue.on('state', s => { const k = x => JSON.stringify([x.mics, x.model?.state, x.keyErrors, x.mic, panel === 'link' && x.link]), re = k(s) !== k(st); st = s; status(); drawLink(); if (re && !(panel === 'link' && $('#panel').contains(document.activeElement) && document.activeElement.tagName === 'INPUT') && !document.querySelector('.key.rec')) draw(); else { micNote(); updNote(); } count(); });
 cue.on('settings', s => { accent(s.accent); const re = JSON.stringify(s) !== JSON.stringify(S); S = s; if (re && !$('#panel').matches(':active')) draw(); status(); });
 cue.on('pos', m => { pos = m.word; if (m.heard) $('#heard').textContent = '\u200e' + 'Heard: ' + m.heard; count(); });
 cue.on('level', v => { const i = $('#lvl'); if (i) i.style.width = Math.max(0, Math.min(100, (20 * Math.log10(v + 1e-5) + 60) / 60 * 100)) + '%'; });
@@ -195,7 +236,8 @@ $('#fav').onclick = () => { cur.fav = !cur.fav; $('#fav').textContent = cur.fav 
 $('#get').onclick = () => cue.send('engine', { c: 'fetch' }); $('#upd').onclick = () => cue.send('update');
 $('#folder').onclick = () => cue.send('open-data'); $('#q').oninput = drawList;
 $('#sort').onclick = e => { e.stopPropagation(); drawMenu(); $('#menu').hidden = !$('#menu').hidden; }; document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
-$$('#tab button').forEach(b => b.onclick = () => { tab = b.dataset.v; $$('#tab button').forEach(x => x.classList.toggle('on', x === b)); drawList(); });
+$$('#tab button').forEach(b => b.onclick = () => setTab(b.dataset.v));
+$('#rec').onclick = async () => { const s = cur, b = $('#rec'); b.disabled = true; const r = await cue.call('link', 'recorded', s.src.topic); if (r.error) { b.disabled = false; b.textContent = 'Try again'; b.title = r.error; return; } s.src.done = true; if (s === cur) { dirty = true; save(); drawLink(); } else cue.save(s); };
 $$('#tabs button').forEach(b => b.onclick = () => { panel = b.dataset.v; $('#panel').scrollTop = 0; draw(); });
 (async () => {
   const i = await cue.call('init'); S = i.settings; D = i.defaults; accent(S.accent); st = i.state; list = await cue.call('scripts'); draw(); status();

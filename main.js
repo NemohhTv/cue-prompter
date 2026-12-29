@@ -14,8 +14,9 @@ const DEFAULTS = {
   hide: true, bounds: null, sort: 'modified', order: 'desc', lastScript: null,
   keys: { play: 'Ctrl+Alt+Enter', next: 'Ctrl+Alt+PageDown', prev: 'Ctrl+Alt+PageUp', start: 'Ctrl+Alt+Home', toggle: 'Ctrl+Alt+P', lock: 'Ctrl+Alt+L', bigger: '', smaller: '', overlay: '', pacing: '' }
 };
+let link; const waiting = new Map();                       // scripts handed to the window, waiting to be saved
 let S, win, prompter, engine, quitting = false, playing = false, locked = false, script = { id: null, title: '', blocks: [], words: [] }, pos = 0;
-const status = { model: { state: 'loading' }, mics: [], mic: null, state: 'stopped', keyErrors: [], update: { state: 'idle' }, version: app.getVersion() };
+const status = { model: { state: 'loading' }, mics: [], mic: null, state: 'stopped', keyErrors: [], link: { on: false }, update: { state: 'idle' }, version: app.getVersion() };
 
 // ---------- storage
 const writeSafe = (f, t) => { fs.writeFileSync(f + '.tmp', t); fs.renameSync(f + '.tmp', f); };
@@ -136,6 +137,7 @@ function openMain() {
   win = new BrowserWindow({ width: 1320, height: 840, minWidth: 940, minHeight: 600, backgroundColor: '#17181a', title: 'Cue', icon: path.join(__dirname, 'icon.ico'), autoHideMenuBar: true, show: false, webPreferences: web,
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#17181a', symbolColor: '#c9c7c2', height: 44 } });
   win.loadFile('ui/main.html'); win.once('ready-to-show', () => win.show());
+  win.on('focus', () => link?.poll());
   win.on('close', e => { if (!quitting) { e.preventDefault(); toMain('flush'); quitting = true; setTimeout(() => app.quit(), 250); } });
 }
 function startBounds() {
@@ -221,6 +223,14 @@ ipcMain.on('update', () => {
   if (status.update.state !== 'ready') return checkUpdates();
   toMain('flush'); quitting = true; setTimeout(() => autoUpdater.quitAndInstall(true, true), 300);
 });
+// ---------- scripts from a connected service
+function startLink() {
+  link = require('./link')({ dir: app.getPath('userData'), dev: !app.isPackaged, onState: s => { status.link = s; pushState(); },
+    onItems: (items, service) => new Promise(res => { const id = crypto.randomUUID(); waiting.set(id, res); toMain('link-items', { id, items, service }); setTimeout(() => { if (waiting.delete(id)) res([]); }, 15000); }) });
+  status.link = link.state(); setTimeout(link.poll, 1500);
+}
+ipcMain.on('link-saved', (e, id, ids) => { waiting.get(id)?.(ids); waiting.delete(id); });
+ipcMain.handle('link', async (e, what, ...a) => { if (!['connect', 'disconnect', 'list', 'read', 'recorded'].includes(what)) return { error: what }; try { return { ok: await link[what](...a) }; } catch (x) { return { error: x.message }; } });
 ipcMain.on('open-data', () => shell.openPath(SCRIPTS));
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -228,8 +238,8 @@ else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.on('web-contents-created', (e, c) => { c.setWindowOpenHandler(() => ({ action: 'deny' })); c.on('will-navigate', ev => ev.preventDefault()); });
   app.whenReady().then(() => {
-    loadSettings(); if (!app.isPackaged) fixShortcut(); openMain(); startEngine(); bindKeys(); checkUpdates(); setInterval(checkUpdates, 4 * 3600e3);
-    if (!app.isPackaged && process.env.CUE_TEST) require(process.env.CUE_TEST)({ app, S, get win() { return win; }, get prompter() { return prompter; }, get pos() { return pos; }, get status() { return status; }, play, change, seek, ACTIONS });
+    loadSettings(); if (!app.isPackaged) fixShortcut(); startLink(); openMain(); startEngine(); bindKeys(); checkUpdates(); setInterval(checkUpdates, 4 * 3600e3);
+    if (!app.isPackaged && process.env.CUE_TEST) require(process.env.CUE_TEST)({ app, S, get win() { return win; }, get prompter() { return prompter; }, get pos() { return pos; }, get status() { return status; }, play, change, seek, ACTIONS, link });
   });
   app.on('before-quit', () => { quitting = true; }); app.on('will-quit', () => { globalShortcut.unregisterAll(); clearTimeout(saveTimer); if (S) writeSafe(SETTINGS, JSON.stringify(S, null, 1)); engine?.stdin.end(); });
   app.on('window-all-closed', () => app.quit());

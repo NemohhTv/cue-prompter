@@ -80,35 +80,60 @@ function drawList() {
   const q = $('#q').value.trim().toLowerCase(), k = S.sort;
   let l = list.filter(s => (tab === 'all' || s.fav) && (!q || (s.title + ' ' + (s.folder || '') + ' ' + s.preview).toLowerCase().includes(q)));
   l.sort((a, b) => k === 'name' ? a.title.localeCompare(b.title, undefined, { numeric: true }) : k === 'folder' ? (a.folder || '\uffff').localeCompare(b.folder || '\uffff') || b.modified - a.modified : a[k] - b[k]); if (S.order === 'desc' && (k === 'modified' || k === 'created')) l.reverse(); else if (S.order === 'desc') l.reverse();
-  $('#list').replaceChildren(...l.map(s => { const b = el('button', { className: s.id === cur?.id ? 'on' : '', onclick: () => openScript(s.id) }, el('b', { textContent: (s.fav ? '★ ' : '') + (s.title || 'Untitled script') }), el('small', { className: s.unread ? 'new' : '', textContent: (s.unread ? 'New · ' : '') + (s.folder ? s.folder + ' · ' : '') + when(k === 'created' ? s.created : s.modified) })); return b; }));
+  $('#list').replaceChildren(...l.map(s => { const b = el('button', { className: s.id === cur?.id ? 'on' : '', onclick: () => openScript(s.id) }, el('b', { textContent: (s.fav ? '★ ' : '') + (s.title || 'Untitled script') }), el('small', { className: s.unread || newer.has(s.id) ? 'new' : '', textContent: (newer.has(s.id) ? 'Newer version · ' : s.unread ? 'New · ' : '') + (s.folder ? s.folder + ' · ' : '') + when(k === 'created' ? s.created : s.modified) })); return b; }));
   if (!l.length) $('#list').append(el('p', { textContent: q ? 'No scripts match.' : tab === 'fav' ? 'Star a script to keep it here.' : 'No scripts yet.' }));
   $('#folders').replaceChildren(...[...new Set(list.map(s => s.folder).filter(Boolean))].map(f => el('option', { value: f })));
 }
 // ---------- scripts from a connected service: they are added to the library and never replace what is open
 const lk = () => st.link || {};
+const sum = html => { let h = 5381; for (const c of new DOMParser().parseFromString(html, 'text/html').body.textContent.replace(/\s+/g, '')) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h; };   // tells whether a script was edited here
 const imported = text => { const box = el('div'); box.append(clean(fromText(text))); return markTitles(box).innerHTML; };
-const keep = (x, id, extra) => { const now = Date.now(), s = { id, title: x.title, html: imported(x.text), folder: '', fav: false, created: now, modified: now, src: { topic: x.topic, format: x.format, at: x.at, host: lk().host }, ...extra }; cue.save(s); const row = { ...s, preview: x.text.slice(0, 4000) }; delete row.html; list.push(row); return s; };
+const keep = (x, id, extra) => { const now = Date.now(), s = { id, title: x.title, html: imported(x.text), folder: '', fav: false, created: now, modified: now, src: { topic: x.topic, format: x.format, at: x.at, host: lk().host }, ...extra }; s.src.sum = sum(s.html); cue.save(s); const row = { ...s, preview: x.text.slice(0, 4000) }; delete row.html; list.push(row); return s; };
 cue.on('link-items', m => {
   const saved = [], fresh = []; for (const x of m.items) { const id = 'in-' + x.id; try { if (!list.some(s => s.id === id)) { keep(x, id, { unread: true }); fresh.push({ id, title: x.title }); } saved.push(x.id); } catch { } }
   cue.send('link-saved', m.id, saved); if (!fresh.length) return; drawList();
-  const n = $('#notice'), [open, no] = n.querySelectorAll('button'), last = fresh.at(-1); n.hidden = false;
-  n.firstElementChild.textContent = fresh.length > 1 ? `${fresh.length} new scripts from ${m.service}` : `New from ${m.service}: ${last.title || 'Untitled script'}`;
-  open.onclick = () => { n.hidden = true; openScript(last.id); }; no.onclick = () => { n.hidden = true; };
+  const last = fresh.at(-1); notice(fresh.length > 1 ? `${fresh.length} new scripts from ${m.service}` : `New from ${m.service}: ${last.title || 'Untitled script'}`, 'Open', () => openScript(last.id), 'Not now');
 });
-let remote = null, remoteErr = '';
-async function loadRemote() { remote = null; remoteErr = ''; drawList(); const r = await cue.call('link', 'list'); remote = r.ok || []; remoteErr = r.error || ''; if (tab === 'link') drawList(); }
+let remote = null, remoteErr = '', syncing = null, lastSync = 0; const newer = new Map();   // local id -> version in the service that needs a decision
+const twin = r => list.filter(s => s.src?.topic && s.src.host === lk().host && s.src.topic === r.topic && s.src.format === r.format).sort((a, b) => b.src.at - a.src.at)[0];
+// Fetches the list, then brings local copies up to date. Text edited here, or being read right now, is never replaced without asking.
+function sync() {
+  if (!lk().on) return Promise.resolve(); lastSync = Date.now();
+  return syncing ??= (async () => {
+    drawSort(); const r = await cue.call('link', 'list');
+    if (r.error) { remoteErr = r.error; remote ??= []; } else { remoteErr = ''; remote = r.ok; for (const x of remote) { const s = twin(x); if (s && x.at > s.src.at && newer.get(s.id)?.at !== x.at) await pull(s, x).catch(() => { }); } }
+  })().finally(() => { syncing = null; drawSort(); drawList(); });
+}
+async function pull(row, x) {
+  const r = await cue.call('link', 'read', x.topic, x.format); if (r.error) return;
+  if (row.id === cur?.id) save(); const s = row.id === cur?.id ? cur : await cue.call('script-read', row.id), v = { ...r.ok, html: imported(r.ok.text) }, now = sum(s.html), theirs = sum(v.html);
+  if (now === theirs) return stamp(s, v);
+  const edited = s.src.sum === undefined ? s.modified !== s.created : now !== s.src.sum;
+  if (edited || (s.id === cur?.id && st.playing)) { newer.set(s.id, { ...v, edited }); if (s.id === cur?.id) offer(); } else replace(s, v);
+}
+function stamp(s, v, more) { newer.delete(s.id); Object.assign(s, more); s.src = { ...s.src, at: v.at, ...(more?.html && { sum: sum(more.html) }) }; cue.save(s); const row = list.find(y => y.id === s.id); if (row) { Object.assign(row, s, more && { preview: v.text.slice(0, 4000) }); delete row.html; } }
+function replace(s, v) {
+  stamp(s, v, { html: v.html, title: v.title || s.title, modified: Date.now(), ...(s.id !== cur?.id && { unread: true }) });
+  if (s.id === cur?.id) { clearTimeout(timer); $('#title').value = s.title; ed.replaceChildren(clean(s.html)); dirty = false; use(); count(); }
+}
+function notice(text, yes, onyes, no, onno, id = '') { const n = $('#notice'), [a, b] = n.querySelectorAll('button'); n.hidden = false; n.dataset.id = id; n.firstElementChild.textContent = text; a.textContent = yes; b.textContent = no; a.onclick = () => { n.hidden = true; onyes(); }; b.onclick = () => { n.hidden = true; onno?.(); }; }
+function offer() {
+  const s = cur, v = newer.get(s?.id), n = $('#notice'); if (!v) { if (n.dataset.id) n.hidden = true; return; }
+  notice(v.edited ? `${lk().service} has a newer version. You’ve edited this one.` : `${lk().service} has a newer version of this script.`, v.edited ? 'Replace mine' : 'Update', () => { save(); if (s === cur) replace(s, v); }, v.edited ? 'Keep mine' : 'Not now', () => { if (v.edited) { save(); stamp(s, v); drawList(); } }, s.id);
+}
+function drawSort() { const b = $('#sort'), on = tab === 'link'; b.textContent = on ? syncing ? 'Refreshing…' : 'Refresh' : 'Sort'; b.disabled = on && !!syncing; b.title = on ? `Get the latest scripts from ${lk().service}` : 'Sort'; if (on) $('#menu').hidden = true; }
+addEventListener('focus', () => { if (S && Date.now() - lastSync > 60e3) sync(); });
 function drawRemote() {
   const q = $('#q').value.trim().toLowerCase(), l = (remote || []).filter(s => !q || (s.title + ' ' + s.channel).toLowerCase().includes(q));
   $('#list').replaceChildren(...l.map(s => el('button', { onclick: e => openRemote(s, e.currentTarget) }, el('b', { textContent: s.title || 'Untitled script' }), el('small', { textContent: [s.channel, s.format === 'short' ? 'Short' : 'Long', s.status].filter(Boolean).join(' · ') }))));
   if (!l.length) $('#list').append(el('p', { textContent: remoteErr || (!remote ? 'Loading…' : q ? 'No scripts match.' : `No scripts saved in ${lk().service} yet.`) }));
 }
-async function openRemote(s, b) {
-  b.disabled = true; const r = await cue.call('link', 'read', s.topic, s.format); b.disabled = false; if (r.error) { remoteErr = r.error; remote = []; return drawList(); }
-  const x = r.ok, have = list.find(y => y.src && y.src.topic === s.topic && y.src.format === s.format && y.src.remote && y.src.at === x.at);   // same version already here
-  if (have) return openScript(have.id);
-  save(); const k = keep(x, await cue.call('new-id')); k.src.remote = true; cue.save(k); list.find(y => y.id === k.id).src = k.src; show(k);
+async function openRemote(x, b) {
+  b.disabled = true; let have = twin(x); if (have) { if (x.at > have.src.at && newer.get(have.id)?.at !== x.at) await pull(have, x).catch(() => { }); return openScript(have.id); }
+  const r = await cue.call('link', 'read', x.topic, x.format); b.disabled = false; if (r.error) { remoteErr = r.error; remote = []; return drawList(); }
+  save(); show(keep(r.ok, await cue.call('new-id')));
 }
-function setTab(v) { tab = v; $$('#tab button').forEach(x => x.classList.toggle('on', x.dataset.v === v)); v === 'link' ? loadRemote() : drawList(); }
+function setTab(v) { tab = v; $$('#tab button').forEach(x => x.classList.toggle('on', x.dataset.v === v)); drawSort(); drawList(); if (v === 'link') sync(); }
 function drawLink() {
   const l = lk(), t = $('#linktab'); t.hidden = !l.on; t.textContent = l.service || ''; if (!l.on && tab === 'link') setTab('all');
   $('#rec').hidden = !(l.on && cur?.src?.topic && cur.src.host === l.host); $('#rec').textContent = cur?.src?.done ? 'Recorded' : 'Mark recorded'; $('#rec').disabled = !!cur?.src?.done; $('#rec').title = `Marks the topic as recorded in ${l.service || ''}`;
@@ -141,7 +166,7 @@ function count() {
 async function openScript(id) { save(); const s = await cue.call('script-read', id); if (s.unread) { delete s.unread; cue.save(s); delete list.find(x => x.id === id)?.unread; } show(s); }
 function show(s) {
   cur = s; $('#title').value = s.title; $('#fold').value = s.folder || ''; ed.replaceChildren(clean(s.html || '')); if (!ed.firstChild) ed.append(el('p', {}, el('br')));
-  $('#fav').textContent = s.fav ? '★' : '☆'; $('#fav').classList.toggle('on', !!s.fav); $('#scroll').scrollTop = 0; dirty = false; use(); count(); drawList(); drawLink();
+  $('#fav').textContent = s.fav ? '★' : '☆'; $('#fav').classList.toggle('on', !!s.fav); $('#scroll').scrollTop = 0; dirty = false; use(); count(); drawList(); drawLink(); offer();
 }
 async function create(title = '', html = '', imported) { save(); if (imported) { const box = el('div'); box.append(clean(html)); html = markTitles(box).innerHTML; } const now = Date.now(); show({ id: await cue.call('new-id'), title, html, folder: '', fav: false, created: now, modified: now }); dirty = true; save(); use(); }
 
@@ -235,7 +260,7 @@ $('#del').onclick = async () => { save(); if (await cue.call('script-delete', cu
 $('#fav').onclick = () => { cur.fav = !cur.fav; $('#fav').textContent = cur.fav ? '★' : '☆'; $('#fav').classList.toggle('on', cur.fav); dirty = true; save(); };
 $('#get').onclick = () => cue.send('engine', { c: 'fetch' }); $('#upd').onclick = () => cue.send('update');
 $('#folder').onclick = () => cue.send('open-data'); $('#q').oninput = drawList;
-$('#sort').onclick = e => { e.stopPropagation(); drawMenu(); $('#menu').hidden = !$('#menu').hidden; }; document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
+$('#sort').onclick = e => { e.stopPropagation(); if (tab === 'link') return sync(); drawMenu(); $('#menu').hidden = !$('#menu').hidden; }; document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
 $$('#tab button').forEach(b => b.onclick = () => setTab(b.dataset.v));
 $('#rec').onclick = async () => { const s = cur, b = $('#rec'); b.disabled = true; const r = await cue.call('link', 'recorded', s.src.topic); if (r.error) { b.disabled = false; b.textContent = 'Try again'; b.title = r.error; return; } s.src.done = true; if (s === cur) { dirty = true; save(); drawLink(); } else cue.save(s); };
 $$('#tabs button').forEach(b => b.onclick = () => { panel = b.dataset.v; $('#panel').scrollTop = 0; draw(); });

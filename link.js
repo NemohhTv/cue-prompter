@@ -55,8 +55,9 @@ module.exports = ({ dir, dev, onState, onItems }) => {
       tell(); poll();
     },
     async disconnect() { try { await call('/unlink', {}); } catch { } forget(); },
-    async list() { const r = await call('/scripts'); return (Array.isArray(r.scripts) ? r.scripts : []).slice(0, 300).map(x => ({ topic: str(x.topicId, 80), format: x.format === 'short' ? 'short' : 'long', title: str(x.title, 200), channel: str(x.channel, 40), status: str(x.status, 30), at: +x.at || 0 })); },
+    async list() { const r = await call('/scripts'); return { archived: (Array.isArray(r.archived) ? r.archived : []).slice(0, 5000).map(x => str(x, 80)), scripts: (Array.isArray(r.scripts) ? r.scripts : []).slice(0, 300).map(x => ({ topic: str(x.topicId, 80), format: x.format === 'short' ? 'short' : 'long', title: str(x.title, 200), channel: str(x.channel, 40), status: str(x.status, 30), at: +x.at || 0 })) }; },
     async read(topic, format) { return item(await call(`/script?topic=${encodeURIComponent(topic)}&format=${encodeURIComponent(format)}`)); },
+    async archive(topic, on) { await call('/archive', { topicId: topic, archived: !!on }); return true; },
     async recorded(topic) { return str((await call('/recorded', { topicId: topic })).status, 30); }
   };
 };

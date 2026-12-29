@@ -101,14 +101,32 @@ function sync() {
   if (!lk().on) return Promise.resolve(); lastSync = Date.now();
   return syncing ??= (async () => {
     drawSort(); const r = await cue.call('link', 'list');
-    if (r.error) { remoteErr = r.error; remote ??= []; } else { remoteErr = ''; remote = r.ok; for (const x of remote) { const s = twin(x); if (s && x.at > s.src.at && newer.get(s.id)?.at !== x.at) await pull(s, x).catch(() => { }); } }
+    if (r.error) { remoteErr = r.error; remote ??= []; } else { remoteErr = ''; remote = r.ok.scripts; const gone = new Set(r.ok.archived); for (const s of list.filter(s => gone.has(s.src?.topic) && s.src.host === lk().host && s.id !== cur?.id)) await clearArchived(s).catch(() => { }); for (const x of remote) { const s = twin(x); if (s && x.at > s.src.at && newer.get(s.id)?.at !== x.at) await pull(s, x).catch(() => { }); } }
   })().finally(() => { syncing = null; drawSort(); drawList(); });
+}
+const editedHere = s => s.src.sum === undefined ? s.modified !== s.created : sum(s.html) !== s.src.sum;
+// Archived in the service: the copy here goes to the Recycle Bin, unless it was edited in Cue or is open
+async function clearArchived(row) { const s = await cue.call('script-read', row.id); if (editedHere(s) || row.id === cur?.id) return; await cue.call('script-trash', row.id); drop(row.id); }
+const drop = id => { newer.delete(id); list = list.filter(s => s.id !== id); };
+async function leave(ids) {                                 // after removing scripts, move on if the open one was among them
+  ids.forEach(drop); if (ids.includes(cur?.id)) { clearTimeout(timer); dirty = false; cur = null; const n = [...list].sort((a, b) => b.modified - a.modified)[0]; n ? await openScript(n.id) : await create(); } else drawList();
+}
+const linked = s => lk().on && s?.src?.topic && s.src.host === lk().host;
+async function archiveScript() {
+  save(); const s = cur, name = lk().service, b = $('#arch'); b.disabled = true; const r = await cue.call('link', 'archive', s.src.topic, true); b.disabled = false;
+  if (r.error) return notice(`Couldn’t archive it: ${r.error}`, 'Try again', archiveScript, 'Close');
+  const full = []; for (const x of list.filter(y => y.src?.topic === s.src.topic && y.src.host === s.src.host)) { const y = x.id === s.id ? s : await cue.call('script-read', x.id); if (y === s || !editedHere(y)) full.push(y); }
+  for (const y of full) await cue.call('script-trash', y.id); await leave(full.map(y => y.id)); if (tab === 'link') sync();
+  notice(`Archived “${s.title || 'Untitled script'}” in Cue and ${name}.`, 'Undo', async () => {
+    const u = await cue.call('link', 'archive', s.src.topic, false); if (u.error) return notice(`Couldn’t undo in ${name}: ${u.error}`, 'OK', () => { }, 'Close');
+    for (const y of full) { cue.save(y); const row = { ...y, preview: clean(y.html).textContent.slice(0, 4000) }; delete row.html; list.push(row); } await openScript(s.id); if (tab === 'link') sync();
+  }, 'Close');
 }
 async function pull(row, x) {
   const r = await cue.call('link', 'read', x.topic, x.format); if (r.error) return;
   if (row.id === cur?.id) save(); const s = row.id === cur?.id ? cur : await cue.call('script-read', row.id), v = { ...r.ok, html: imported(r.ok.text) }, now = sum(s.html), theirs = sum(v.html);
   if (now === theirs) return stamp(s, v);
-  const edited = s.src.sum === undefined ? s.modified !== s.created : now !== s.src.sum;
+  const edited = editedHere(s);
   if (edited || (s.id === cur?.id && st.playing)) { newer.set(s.id, { ...v, edited }); if (s.id === cur?.id) offer(); } else replace(s, v);
 }
 function stamp(s, v, more) { newer.delete(s.id); Object.assign(s, more); s.src = { ...s.src, at: v.at, ...(more?.html && { sum: sum(more.html) }) }; cue.save(s); const row = list.find(y => y.id === s.id); if (row) { Object.assign(row, s, more && { preview: v.text.slice(0, 4000) }); delete row.html; } }
@@ -136,7 +154,7 @@ async function openRemote(x, b) {
 function setTab(v) { tab = v; $$('#tab button').forEach(x => x.classList.toggle('on', x.dataset.v === v)); drawSort(); drawList(); if (v === 'link') sync(); }
 function drawLink() {
   const l = lk(), t = $('#linktab'); t.hidden = !l.on; t.textContent = l.service || ''; if (!l.on && tab === 'link') setTab('all');
-  $('#rec').hidden = !(l.on && cur?.src?.topic && cur.src.host === l.host); $('#rec').textContent = cur?.src?.done ? 'Recorded' : 'Mark recorded'; $('#rec').disabled = !!cur?.src?.done; $('#rec').title = `Marks the topic as recorded in ${l.service || ''}`;
+  $('#rec').hidden = $('#arch').hidden = !linked(cur); $('#arch').title = `Archives the topic in ${l.service || ''} and removes it from Cue`; $('#rec').textContent = cur?.src?.done ? 'Recorded' : 'Mark recorded'; $('#rec').disabled = !!cur?.src?.done; $('#rec').title = `Marks the topic as recorded in ${l.service || ''}`;
 }
 let linkMsg = '', linkText = '', linkName = '';
 function linkPanel() {
@@ -256,7 +274,12 @@ $$('#tools button').forEach(b => { b.onmousedown = e => e.preventDefault(); b.on
 $$('[data-a]').forEach(b => b.onclick = () => { if (dirty) { save(); use(); } cue.send('action', b.dataset.a); });
 $('#new').onclick = async () => { await create(); $('#title').focus(); };
 $('#imp').onclick = async () => { for (const x of await cue.call('import')) { if (x.error) { alert(`Couldn’t import ${x.title}: ${x.error}`); continue; } await create(x.title, x.blocks ? x.blocks.map(b => { const t = esc(b.t).replace(/\n/g, '<br>'); return b.h ? `<h2>${t}</h2>` : `<p>${b.b ? `<b>${t}</b>` : t}</p>`; }).join('') : fromText(x.text), true); } };
-$('#del').onclick = async () => { save(); if (await cue.call('script-delete', cur.id, cur.title || 'Untitled script')) { list = list.filter(s => s.id !== cur.id); cur = null; list.length ? openScript([...list].sort((a, b) => b.modified - a.modified)[0].id) : create(); } };
+$('#del').onclick = async () => {
+  save(); const s = cur, d = await cue.call('script-delete', s.id, s.title || 'Untitled script', linked(s) ? lk().service : ''); if (!d) return;
+  if (d.archive) { const r = await cue.call('link', 'archive', s.src.topic, true); if (r.error) return notice(`Not deleted. Couldn’t archive it: ${r.error}`, 'Try again', () => $('#del').click(), 'Close'); }
+  await cue.call('script-trash', s.id); await leave([s.id]); if (tab === 'link') sync();
+};
+$('#arch').onclick = archiveScript;
 $('#fav').onclick = () => { cur.fav = !cur.fav; $('#fav').textContent = cur.fav ? '★' : '☆'; $('#fav').classList.toggle('on', cur.fav); dirty = true; save(); };
 $('#get').onclick = () => cue.send('engine', { c: 'fetch' }); $('#upd').onclick = () => cue.send('update');
 $('#folder').onclick = () => cue.send('open-data'); $('#q').oninput = drawList;

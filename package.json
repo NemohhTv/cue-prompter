@@ -1,7 +1,7 @@
 {
   "name": "cue-prompter",
   "productName": "Cue Prompter",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Floating teleprompter that follows your voice",
   "author": "NemohhTv",
   "license": "MIT",

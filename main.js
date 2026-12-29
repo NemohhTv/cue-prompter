@@ -177,10 +177,11 @@ ipcMain.handle('scripts', () => listScripts());
 ipcMain.handle('script-read', (e, id) => JSON.parse(fs.readFileSync(fileOf(id), 'utf8')));
 ipcMain.on('script-save', (e, s) => { writeSafe(fileOf(s.id), JSON.stringify(s, null, 1)); e.returnValue = true; });
 ipcMain.handle('new-id', () => crypto.randomUUID());
-ipcMain.handle('script-delete', async (e, id, title) => {
-  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Move to Recycle Bin', 'Cancel'], defaultId: 1, cancelId: 1, message: `Delete “${title}”?`, detail: 'It goes to the Recycle Bin, so you can restore it.' });
-  if (r.response) return false; await shell.trashItem(fileOf(id)); return true;
+ipcMain.handle('script-delete', async (e, id, title, service) => {               // service: also offer to archive it there
+  const r = await dialog.showMessageBox(win, { type: 'question', buttons: ['Move to Recycle Bin', 'Cancel'], defaultId: 1, cancelId: 1, message: `Delete “${title}”?`, detail: 'It goes to the Recycle Bin, so you can restore it.', ...(service && { checkboxLabel: `Also archive the topic in ${service}`, checkboxChecked: true }) });
+  return r.response ? null : { archive: !!service && r.checkboxChecked };
 });
+ipcMain.handle('script-trash', async (e, id) => { await shell.trashItem(fileOf(id)); return true; });
 ipcMain.handle('import', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Scripts', extensions: ['txt', 'md', 'docx'] }] });
   const out = [];
@@ -230,7 +231,7 @@ function startLink() {
   status.link = link.state(); setTimeout(link.poll, 1500);
 }
 ipcMain.on('link-saved', (e, id, ids) => { waiting.get(id)?.(ids); waiting.delete(id); });
-ipcMain.handle('link', async (e, what, ...a) => { if (!['connect', 'disconnect', 'list', 'read', 'recorded'].includes(what)) return { error: what }; try { return { ok: await link[what](...a) }; } catch (x) { return { error: x.message }; } });
+ipcMain.handle('link', async (e, what, ...a) => { if (!['connect', 'disconnect', 'list', 'read', 'recorded', 'archive'].includes(what)) return { error: what }; try { return { ok: await link[what](...a) }; } catch (x) { return { error: x.message }; } });
 ipcMain.on('open-data', () => shell.openPath(SCRIPTS));
 
 if (!app.requestSingleInstanceLock()) app.quit();

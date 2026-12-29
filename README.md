@@ -29,4 +29,4 @@ Installers go to the public repo [cue-prompter-releases](https://github.com/Nemo
 
 ## Receiving scripts (optional)
 
-The Connect tab links Cue to a service that can send it scripts. Nothing is contacted until you paste a one-time link. A service supports Cue by handing out links like `https://host/anything#CODE` and answering these under `/api/cue`: `POST /link`, `GET /inbox`, `POST /ack`, `GET /scripts`, `GET /script`, `POST /recorded`, `POST /unlink`. See `link.js`. The key is stored encrypted by Windows. Received scripts are added to the library and never replace the open one.
+The Connect tab links Cue to a service that can send it scripts. Nothing is contacted until you paste a one-time link. A service supports Cue by handing out links like `https://host/anything#CODE` and answering these under `/api/cue`: `POST /link`, `GET /inbox`, `POST /ack`, `GET /scripts`, `GET /script`, `POST /recorded`, `POST /archive`, `POST /unlink`. See `link.js`. The key is stored encrypted by Windows. Received scripts are added to the library and never replace the open one.
